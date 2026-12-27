@@ -6,17 +6,25 @@
   "scripts": {
     "dev": "wrangler dev --remote",
     "dev:local": "cf dev",
+    "build:node": "esbuild src/node/main.ts --bundle --platform=node --target=node24 --outfile=dist/node/server.cjs",
     "cf-typegen": "cf workers types",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:node": "vitest run --config vitest.node.config.ts",
     "typecheck": "cf workers types && tsc --noEmit",
     "deploy": "cf deploy"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.14.3",
+    "@types/node": "24.19.5",
+    "@types/ws": "8.18.2",
     "cf": "1.0.0-beta.20",
+    "esbuild": "0.27.3",
     "typescript": "5.9.2",
     "vitest": "4.1.4",
     "wrangler": "4.151.3"
+  },
+  "dependencies": {
+    "ws": "8.23.4"
   }
 }

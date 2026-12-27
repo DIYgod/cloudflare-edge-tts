@@ -168,6 +168,22 @@ Expected checks:
 - `/tts` should write headers to `/tmp/cloudflare-edge-tts-tts.headers`, write the response body to `/tmp/cloudflare-edge-tts-tts.body`, and report the HTTP status
 - A successful `/tts` call should be `200` with `audio/mpeg`; a failure should remain inspectable as headers plus a non-audio body, such as a JSON error response
 
+## On a Server
+
+The Worker also runs on Node, as one container that stores nothing and needs no secret:
+
+```bash
+npm run build:node
+docker build --platform linux/amd64 -t edge-tts .
+docker run -d -p 3000:3000 edge-tts
+```
+
+`src/node/main.ts` is the entry, and the handlers are the Worker's. Node's `fetch` cannot open a WebSocket, so `src/node/websocket.ts` gives them one that can. `PORT` defaults to `3000`.
+
+One process serves everybody here, so it has bounds: 48 requests at the same time, 1 MB of text in one of them and 8 MB in all. Whatever is more gets `503` or `413` at once. When a client reads slowly, the synthesis waits for it instead of filling the memory. The process takes 13 MB at rest and up to 70 MB at these bounds, so give the container 128 MB. What the kernel holds for connections counts as well, up to 4 MB for each slow client, so bound it: `--sysctl net.ipv4.tcp_wmem="4096 16384 262144" --sysctl net.ipv4.tcp_rmem="4096 131072 262144"`.
+
+`npm run test:node` runs the tests once more over HTTP against the service on Node, and those of that layer.
+
 ## Deployment
 
 Deploy the Worker with `cf deploy`:

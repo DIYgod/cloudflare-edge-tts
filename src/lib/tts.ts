@@ -61,8 +61,14 @@ export type TtsRuntime = {
   crypto: Crypto;
 };
 
+// On Node the socket can be told to wait (src/node/websocket.ts).
+type AudioSocket = WebSocket & {
+  pause?: () => void;
+  resume?: () => void;
+};
+
 type UpgradeResponse = Response & {
-  webSocket?: WebSocket;
+  webSocket?: AudioSocket;
 };
 
 function defaultRuntime(): TtsRuntime {
@@ -251,7 +257,7 @@ function toError(error: unknown) {
 }
 
 function createReadableAudioStream(
-  socket: WebSocket,
+  socket: AudioSocket,
   text: string,
   voice: string,
   requestId: string
@@ -345,6 +351,9 @@ function createReadableAudioStream(
 
       audioReceived = true;
       controllerRef?.enqueue(body);
+      if (controllerRef && (controllerRef.desiredSize ?? 0) <= 0) {
+        socket.pause?.();
+      }
     };
 
     if (maybeBinary instanceof Promise) {
@@ -383,6 +392,9 @@ function createReadableAudioStream(
       socket.accept();
       socket.send(buildSpeechConfigMessage());
       socket.send(buildSsmlMessage(requestId, voice, text));
+    },
+    pull() {
+      socket.resume?.();
     },
     cancel(reason) {
       cleanup();
