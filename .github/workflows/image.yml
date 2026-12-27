@@ -1,0 +1,106 @@
+# Builds the service on Node (Dockerfile) for linux/amd64, tests it and pushes it to
+# ghcr.io/diygod/cloudflare-edge-tts, tagged with the full commit hash. A server of one's own runs it
+# (see "On a Server" in the README).
+#
+# The Cloudflare deployment does not use this image.
+
+name: Image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - src/**
+      - test/**
+      - Dockerfile
+      - .dockerignore
+      - package.json
+      - package-lock.json
+      - vitest.node.config.ts
+      - .github/workflows/image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Tests on Node
+        run: npm run test:node
+
+      - name: Build the file that the image runs
+        run: npm run build:node
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
+
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: cloudflare-edge-tts:ci
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          docker run -d --name smoke --init --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --memory 128m -p 127.0.0.1:3000:3000 cloudflare-edge-tts:ci
+          for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:3000/health && break; sleep 1; done
+          status=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3000/tts \
+            -H 'Content-Type: application/json' -d '{"text":""}')
+          test "$status" = 400
+          docker stop -t 10 smoke
+          test "$(docker inspect -f '{{.State.ExitCode}}' smoke)" = 0
+
+      - name: Container logs
+        if: failure()
+        run: docker logs smoke 2>&1 | tail -n 100 || true
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/cloudflare-edge-tts"
+          docker tag cloudflare-edge-tts:ci "$image:$GITHUB_SHA"
+          docker push "$image:$GITHUB_SHA"
+          digest=$(docker inspect -f '{{index .RepoDigests 0}}' "$image:$GITHUB_SHA")
+          {
+            echo "### Image"
+            echo
+            echo "\`$image:$GITHUB_SHA\`"
+            echo
+            echo "\`$digest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
